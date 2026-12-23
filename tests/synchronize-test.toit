@@ -21,6 +21,18 @@ main:
         adjusted := Time.now + result.adjustment
         expect ((expected.to adjusted).in-us.abs <= 2_000_000)
 
+    // The 32-bit seconds counter of the protocol wraps around in 2036.
+    [
+      "2036-02-07T06:28:15Z",
+      "2036-02-07T06:28:16Z",
+      "2040-01-01T00:00:00Z",
+    ].do: | date/string |
+      print "Synchronizing to $date"
+      expected := Time.parse date
+      result := exchange network --time=expected
+      adjusted := Time.now + result.adjustment
+      expect ((expected.to adjusted).in-us.abs <= 2_000_000)
+
     print "Rejecting unsynchronized leap indicator"
     expect-null (exchange network --leap=3)
     for stratum := 0; stratum < 256; stratum++:
@@ -49,6 +61,7 @@ exchange network/net.Interface -> ntp.Result?
     --version/int=4
     --mode/int=4
     --size/int=48
+    --time/Time=(Time.parse "2024-01-01T00:00:00Z")
     --zero-receive/bool=false
     --zero-transmit/bool=false
     --bad-marker/bool=false
@@ -67,11 +80,15 @@ exchange network/net.Interface -> ntp.Result?
           response[1] = stratum
           marker := BIG-ENDIAN.int64 request.data 40
           BIG-ENDIAN.put-int64 response 24 (bad-marker ? marker ^ 1 : marker)
-          // 2024-01-01, expressed in seconds since 1900.
+          // The time expressed in seconds since 1900, of which only 32 bits are sent.
+          seconds := time.s-since-epoch + 2_208_988_800
           if not zero-receive:
-            BIG-ENDIAN.put-uint32 response 32 (reversed-timestamps ? 3_913_056_001 : 3_913_056_000)
+            receive-seconds := reversed-timestamps ? seconds + 1 : seconds
+            BIG-ENDIAN.put-uint32 response 32 (receive-seconds & 0xffff_ffff)
+            BIG-ENDIAN.put-uint32 response 36 1  // A timestamp of zero is invalid.
           if not zero-transmit:
-            BIG-ENDIAN.put-uint32 response 40 3_913_056_000
+            BIG-ENDIAN.put-uint32 response 40 (seconds & 0xffff_ffff)
+            BIG-ENDIAN.put-uint32 response 44 1
           if reply:
             socket.send (udp.Datagram (response.copy 0 size) request.address)
           null,
