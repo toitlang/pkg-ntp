@@ -128,9 +128,12 @@ class Packet_:
 
   // Helper functions for getting and settings timestamps.
   get-timestamp_ offset/int -> Time:
-    seconds ::= (BIG-ENDIAN.uint32 bytes offset) - TIME-SECONDS-ADJUSTMENT
+    seconds := BIG-ENDIAN.uint32 bytes offset
+    // The 32-bit counter wraps around on 2036-02-07. As suggested by RFC 4330, values
+    // without the top bit count from there. The others are times from 1968 to 2036.
+    if seconds < 0x8000_0000: seconds += 0x1_0000_0000
     ns ::= (BIG-ENDIAN.uint32 bytes offset + 4) * Duration.NANOSECONDS-PER-SECOND / (1 << 32)
-    return Time.epoch --s=seconds --ns=ns
+    return Time.epoch --s=(seconds - TIME-SECONDS-ADJUSTMENT) --ns=ns
 
   // Private parts.
   static DATAGRAM-SIZE           ::= 4 * 4 + 4 * 8
